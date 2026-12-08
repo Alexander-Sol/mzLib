@@ -1,6 +1,7 @@
 # Top-Down Simulator: findings from the CSD project
 
-**Written:** 2026-12-02, by the CSD (charge-state deconvolution) project, for Alex and his agents.
+**Written:** 2026-12-02, by the CSD (charge-state deconvolution) project, for Alex and his agents. **Updated:**
+2026-12-08: sections 6-8 are new, and section 4's charge spread is corrected.
 **Source:** CSD's benchmark built on this simulator's lineage (the `TopDownSimulator` branch, PR #1123, before
 `TopDownSimClean`), measured against real Q Exactive runs. Every number was computed in C# (CsdBench, CsdSim). The
 analysis lives in a private repo (`trishorts/csd-deconvolution`); ask Shortreed for access.
@@ -103,6 +104,9 @@ Per MS1 scan, log10(strongest / weakest centroid):
 - **Charge-state distribution:** Gaussian, with μ_z = a·M and σ_z = b·μ_z. Least squares through the origin over the six
   proteins gives a = 0.000929 per Da and b = 0.268. In a benchmark each species' μ_z was jittered by a factor in
   [0.8, 1.25].
+  - **Corrected (2026-12-08): this spread is too wide.** Measured per species on resolved isotope runs, the simulated
+    spread is 1.6-1.9 times the real one from 3 kDa up, and μ_z through the origin misses small species. The width of
+    profile bumps at 17,500 overstated it. See section 6 for the measurement and a refitted table.
 - **Noise (non-truth centroids outside ±1.5 Th of every truth charge state):**
   - density 11–33 per 100 Th by species (median 18.4);
   - median intensity 1.5–32% of the strongest in-window centroid (median 5.3%);
@@ -121,3 +125,161 @@ Per MS1 scan, log10(strongest / weakest centroid):
 - **Monomer–dimer pairs are a sharp test, for decoys as well as deconvolution.** A species beside its exact dimer
   (M, 2M) shares every charge state of M with 2M's even charges. Off-lattice decoys that read 2M's odd charges then
   compete with the real 2M on equal evidence. Worth having in a benchmark; worth knowing it is adversarial.
+
+## 6. Charge-state distributions, measured on 42,538 peptides and 996 proteoforms (*measured*, 2026-12-08)
+
+**The data.**
+- **Bottom-up:** Jurkat multiprotease (LTQ Orbitrap Velos, MS1 R 60,000 at m/z 400), fractions 5 and 6 of trypsin,
+  Arg-C, Asp-N, chymotrypsin, Glu-C and Lys-C, searched with MetaMorpheus at 1% FDR.
+- **Top-down:** 20 Jurkat runs (R 240,000), identified with TopFD features and MetaMorpheus.
+- **Pierce:** six runs at R 120,000 (PXD059108: KJJ 1-3, SunLab 1-3).
+
+**The measurement.** For each identified species, the charges at which its own isotope envelope stands in single MS1
+scans: an anchored run of at least 3 isotopes, chance below 5%. Each standing charge is weighted by its tallest
+isotope; the per-species summary is the intensity-weighted mean and SD of charge, taken at the species' apex scan. The
+identifications only name the species and their masses. Simulated species are measured by the same code, at the scan
+where the species' own share of `sim.peaks.tsv` peaks.
+
+**Real against the section 4 Gaussian** (μ_z = 0.000929·M, σ_z = 0.268·μ_z, rendered and measured the same way).
+Medians per bin: mean charge per kDa, then SD of charge among species standing at two or more charges.
+
+| Mass (Da) | Real peptides | Jurkat proteoforms | Section 4 model, simulated |
+|---|---|---|---|
+| 2,000-3,000 | 1.357 / 0.494 (10,124) | - | 1.116 / 0.545 (140) |
+| 3,000-4,000 | 1.209 / 0.518 (2,882) | 1.320 / 0.493 (7) | 1.100 / 0.845 (49) |
+| 4,000-6,000 | 1.108 / 0.629 (973) | 0.956 / 0.699 (5) | 1.139 / 1.168 (32) |
+| 6,000-10,000 | 0.997 / 1.057 (113) | 1.316 / 1.205 (105) | 1.143 / 1.790 (72) |
+| >= 10,000 | - | 1.341 / 2.371 (864; median 13.8 kDa) | 1.140 / 3.800 (72; median 19.8 kDa) |
+
+Species counts in brackets.
+
+**What it shows.**
+- **The spread is too wide.** From 3 kDa up the model's SD is 1.6-1.9 times the real one, against peptides and
+  proteoforms alike. The mean is within one charge in every bin.
+- **Small species carry more charge than μ_z = a·M gives.** Real charge has a baseline of about one. No straight
+  line c + a·M fit both the peptides and the Jurkat proteoforms (about 1.3 charges per kDa at 8-16 kDa) within one
+  charge, hence a table.
+- **Section 4's wider spread was the measurement, not the proteins.** Measured this way at 120,000, Pierce's IGF-I,
+  thioredoxin, Protein G and carbonic anhydrase have σ_z / μ_z of 0.08-0.22, against 0.24-0.44 from profile bumps at
+  17,500.
+- **Protease matters for small species.** At 2-3 kDa, 372 of 2,417 tryptic peptides stand at 3 or more charges,
+  against 1,103 of 1,518 Asp-N and 920 of 1,504 Glu-C peptides. Non-tryptic peptides, which keep internal basic
+  residues, are the closer model for small truncated proteoforms.
+
+**A refitted table.** Fitted through the forward model: simulate, measure the same way, and step each knot's μ_z by
+its bin's mean error and σ_z by the spread ratio. The fit sets were non-tryptic fraction 5 peptides and Jurkat
+replicate 1; the held-out sets were fraction 6 and replicate 2.
+- **Simulation settings:** each real acquisition's R, MS1 window and median dynamic range. Jurkat was simulated at
+  140,000 (section 8).
+- **Result:** after eight rounds, every bin is within one charge on the mean and 25% on the SD, on the fit and held-out
+  sets alike. On held-out data the worst bin is 0.25 charge and 12%.
+
+| Mass (Da) | μ_z | σ_z (input) |
+|---|---|---|
+| 905 | 1.58 | 0.50 |
+| 1,260 | 1.92 | 0.56 |
+| 1,726 | 2.41 | 0.48 |
+| 2,352 | 3.21 | 0.51 |
+| 3,340 | 3.73 | 0.52 |
+| 4,518 | 5.02 | 0.50 |
+| 8,299 | 8.91 | 1.72 |
+| 13,783 | 16.82 | 5.10 |
+| 15,672 | 21.39 | 3.69 |
+| 29,000 | 26.94 | 7.21 |
+| 70,000 | 65.03 | 17.41 |
+
+**How to use it.**
+- **Interpolation:** linear in mass between knots. Beyond the ends, use the end knot's charge per dalton and its
+  σ_z / μ_z.
+- **The heavy end is not measured.** The 29 and 70 kDa knots are section 4's relation, kept because isotopes are not
+  resolved there.
+- **The input σ_z is wider than the measured one.** Only charges that stand above the noise are counted, so the input
+  spread needed to reproduce a measured spread grows with μ_z. Fitting `GaussianChargeDistribution` to real centroids
+  directly would need the same correction.
+
+## 7. One-scan species, abundance range and crowding (*measured*, 2026-12-08; simulating crowding *open*)
+
+**Persistence.** Consecutive MS1 scans each identified species stands in around its apex, real and simulated, through
+the same code:
+
+| | Species | 1 scan | 2 scans | Median scans |
+|---|---|---|---|---|
+| Bottom-up peptides (12 runs) | 42,538 | 1,938 (4.6%) | 1,759 (4.1%) | 8 |
+| Jurkat proteoforms (20 runs) | 996 | 73 (7.4%) | 60 (6.1%) | 8 |
+| CSD's simulated benchmark, below 30 kDa | 449 | 1 | 0 | - |
+
+**Why the simulation had almost none.** Every simulated species was strong, with apex S/N about 70 and up. Real
+samples run down to the detection limit, where the weakest species clear it only at their apex.
+
+**The fix: an abundance range.** Each species' abundance is multiplied by 10^(−D·U), with U uniform on [0, 1] and one
+draw shared by a family. This was fitted with the section 6 table, at 140,000.
+
+| D (decades) | Singles | Two scans | Together |
+|---|---|---|---|
+| 3 | 3.2% | 4.0% | 7.2% |
+| 4 | 5.6% | 4.2% | 9.8% |
+| 4.5 | 6.9% | 6.3% | 13.2% |
+| 5 | 7.1% | 4.7% | 11.8% |
+
+D = 4.5 matches the Jurkat proteoforms (13.5%). Identified species are a lower bound, since identification favours the
+abundant. A third of the simulated species then never clear the detection limit.
+
+**Crowding.** Real crowded scans also make one-scan reports by chance.
+- **On Jurkat at 240,000:** a deconvolver's half-charge decoys, traced across scans like targets, give as many one-scan
+  decoy features as one-scan target features (8,745 against 8,705 on one run). That is about four per MS1 scan on two
+  runs, against 0.6 on yeast at 120,000.
+- **Why a simulation misses it:** scenarios of 4-8 species never crowd a scan that much.
+- **What CSD tried:** a crowd of co-eluting species added to each scenario: masses log-uniform over 2-30 kDa,
+  abundances log-uniform over two decades (then the 4.5-decade range above), apexes anywhere in the run, elution σ 3-8 s.
+  100, 300 and 1,000 species, two seeds each, at 140,000, with Jurkat's window (600-2,000) and median centroid dynamic
+  range (2.29 decades, section 3). Fitting the crowd size to the real rate was the plan.
+
+| | Centroids per MS1 scan, 600-2,000 m/z (median) | One-scan decoy features per MS1 scan |
+|---|---|---|
+| Jurkat, two runs (240,000) | 6,542; 5,473 | 3.99; 4.31 |
+| Yeast (120,000) | 1,224 | 0.62 |
+| CSD's simulated benchmark, 4-8 species (140,000) | 387-562 | - |
+| Crowd of 100 species | - | 0.00; 0.13 |
+| Crowd of 300 | 588; 536 | 0.00; 0.03 |
+| Crowd of 1,000 | - | 0.13; 0.10 |
+
+- **The crowd size does not reach it.** A thousand species give a thirtieth of Jurkat's rate, and 300 leave a scan's
+  centroid count about where the 4-8-species scenarios sit. Most of a crowd likely falls below the scan's
+  dynamic-range floor, which drops every centroid more than 2.29 decades under the scan's strongest, so it adds few
+  centroids.
+- **The rate follows centroid density.** Jurkat's scans hold 10-17 times the centroids a simulated scan does, within
+  about the same dynamic range. Yeast has a fifth of Jurkat's density and a seventh of its rate.
+- **So the target is centroids per scan above the floor, not a species count.** A crowded simulation needs about ten times
+  more of them. CSD's lineage calibrated its noise on standards. `TopDownSimClean`'s empirical noise model was measured on
+  a Jurkat run (Agent-Context: about 8k centroids per scan in the busy region), so it may already supply this.
+- **A check for `TopDownSimClean`:** median centroids per MS1 scan in 600-2,000 m/z against the real run's, then a
+  deconvolver with decoys traced across scans: about four one-scan decoy features per MS1 scan on Jurkat at 240,000.
+  *Open:* CSD has not run its engine on `TopDownSimClean` output.
+- **Cost.** Simulation time grew about with the square of the crowd: about 8 minutes per 30-scan scenario at 300 species
+  and 94 at 1,000, single-threaded. Not profiled: the time may be in CSD's wrapper (CsdSim) rather than the simulator.
+
+## 8. Notes (*open* unless marked)
+
+- **An ion-count model alone does not explain single-scan narrowing** (*measured*: rejected by four criteria written
+  before the fit).
+  - **The model:** each merged charge state is drawn in every scan as N ions from its isotope envelope, each seen as one
+    instrument-wide line. With few ions it is narrower than the envelope: carbonic anhydrase z 33 measures 0.33 / 0.69 /
+    0.88 / 1.05 of the model width at 1 / 5 / 12 / 10,000 ions.
+  - **The fit:** inverted per apex-height bin on Pierce FD1, it should give one instrument constant, h_q (the profile
+    height of one elementary charge).
+    - **FD1:** 8 of 18 bins lie within a factor of 2 of one constant (75% needed).
+    - **Held out:** predicted widths are within 0.08 in 4 of 18 bins on FD2 and 2 of 18 on FD3.
+    - **The 5-scan average:** within 0.10 in 4 of 13 bins.
+    - **P37 at 15,000:** one constant in 8 of 24 bins.
+  - **Why it fails:** within each protein the fitted h_q rises nearly in proportion to apex height (Protein G: 1,135 to
+    25,440 over 1.5 decades). The observed width ratio hardly moves with height (0.68-0.83), while the model needs
+    about 10 times the ions for that change. States narrow about as much at 10^6 as at 10^5, and counting noise cannot
+    do that. A height-independent narrowing (coalescence of the strongest ions, or the instrument's peak picking or
+    apodisation) is the open candidate.
+  - **The code:** CSD's opt-in ion sampling (`IonSampling`, off by default) is on CSD's simulator branch if useful. It
+    is not offered as a PR.
+- **Single scans are narrow, averages are not.** Averaging 5 scans brings Pierce FD1's 50 and 68 kDa merged states
+  from 0.65-0.84 to 1.0-1.26 of the model, and every P37 species widens on averaging. The section 1 scale is a
+  single-scan scale.
+- **At R 240,000 CSD's benchmark rendered most species as one or two peaks**, with the noise scaled to one tall
+  peak, so CSD calibrated at 140,000. Not looked into: it may be CSD's settings rather than the simulator.
